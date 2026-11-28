@@ -35,6 +35,37 @@ static int wind_variance(float side, float gust_wavelength, float gust_amp, floa
     return 0;
 }
 
+/* 2x2 coordinate transform from world (x,z) to wind-local (x',z'),
+   stored column-major: [m00 m01; m10 m11].
+   A proper rotation has determinant +1. A mirrored frame (one axis
+   flipped) has determinant -1 and makes the phase sweep backwards, so
+   blades sway against the wind. Caller must reject det < 0. */
+static float mat2_det(float m00, float m01, float m10, float m11) {
+    return m00 * m11 - m01 * m10;
+}
+
+/* gust phase in a transformed frame. Returns -1 when the frame is
+   mirrored (det <= 0); otherwise the travelling-wave phase along the
+   transformed wind axis. */
+static int wind_phase_local(float m00, float m01, float m10, float m11,
+                            float x, float z, float t,
+                            float gust_wavelength, float gust_speed,
+                            float* out) {
+    if (gust_wavelength <= 0.0f || gust_speed < 0.0f) return -1;
+    float det = mat2_det(m00, m01, m10, m11);
+    if (det <= 0.0f) return -2;
+    float lx = m00 * x + m01 * z;
+    float phase = (lx - gust_speed * t) / gust_wavelength * 2.0f * M_PI;
+    *out = phase;
+    return 0;
+}
+
+/* angle (degrees) between the wind direction and the actual sway axis
+ * implied by the transform: 0 for a proper frame, 180 for a mirror. */
+static float sway_wind_angle_deg(float det) {
+    return det > 0.0f ? 0.0f : 180.0f;
+}
+
 static int failures = 0;
 static void check(const char* name, int ok) {
     printf("%s=%d\n", name, ok ? 1 : 0);
@@ -62,6 +93,24 @@ int main(void) {
     check("var_tiny", wind_variance(0.1f, 10.0f, 1.0f, &var) == 0 && var == 0.0f);
     check("var_grows", wind_variance(20.0f, 10.0f, 1.0f, &var) == 0 && var > 0.0f);
     check("var_saturates", fabsf(var - 0.5f) < 1e-5f);
+
+    /* wind-direction fix: a mirrored frame (x' = -x) has det -1 and must
+       be rejected; a proper rotation has det +1 and the sway aligns. */
+    float det_good = mat2_det(1.0f, 0.0f, 0.0f, 1.0f);
+    float det_bad  = mat2_det(-1.0f, 0.0f, 0.0f, 1.0f);
+    check("det_rotation_plus_one", fabsf(det_good - 1.0f) < 1e-6f);
+    check("det_mirror_minus_one", fabsf(det_bad + 1.0f) < 1e-6f);
+    check("sway_angle_good", fabsf(sway_wind_angle_deg(det_good) - 0.0f) < 1e-6f);
+    check("sway_angle_bad", fabsf(sway_wind_angle_deg(det_bad) - 180.0f) < 1e-6f);
+
+    float ph = 0.0f;
+    check("phase_local_ok",
+          wind_phase_local(1.0f, 0.0f, 0.0f, 1.0f, 10.0f, 0.0f, 0.0f, 10.0f, 5.0f, &ph) == 0);
+    check("phase_local_rejects_mirror",
+          wind_phase_local(-1.0f, 0.0f, 0.0f, 1.0f, 10.0f, 0.0f, 0.0f, 10.0f, 5.0f, &ph) == -2);
+    /* proper frame: phase at one wavelength is 2pi, matching wind_at */
+    wind_phase_local(1.0f, 0.0f, 0.0f, 1.0f, 10.0f, 0.0f, 0.0f, 10.0f, 5.0f, &ph);
+    check("phase_local_value", fabsf(ph - 2.0f * M_PI) < 1e-4f);
 
     printf("all_ok=%d\n", failures == 0);
     return failures == 0 ? 0 : 1;

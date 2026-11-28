@@ -33,6 +33,19 @@ static int lod_fade(float blades_per_m2, float distance, float pixel_angle,
     return 0;
 }
 
+/* density multiplier across the field boundary.
+   dist: metres from the field edge (>= 0 inside, < 0 outside).
+   band: transition width inside the edge; density ramps 0 -> 1 over it
+   instead of jumping in one step, which removes the straight hard edge. */
+static int edge_ramp(float dist, float band, float* out) {
+    if (band <= 0.0f) return -1;
+    if (dist <= 0.0f) { *out = 0.0f; return 0; }
+    float f = dist / band;
+    if (f > 1.0f) f = 1.0f;
+    *out = f;
+    return 0;
+}
+
 static int failures = 0;
 static void check(const char* name, int ok) {
     printf("%s=%d\n", name, ok ? 1 : 0);
@@ -62,6 +75,21 @@ int main(void) {
     check("fade_nonneg", f >= 0.0f);
 
     check("bad_min_pixels", lod_fade(400.0f, 10.0f, 0.001f, 0.0f, &f) == -1);
+
+    /* edge transition: band = half the 10 m gust wavelength = 5 m */
+    const float band = 5.0f;
+    float r = -1.0f;
+    check("ramp_ok", edge_ramp(2.5f, band, &r) == 0);
+    check("ramp_outside_zero", edge_ramp(-1.0f, band, &r) == 0 && r == 0.0f);
+    check("ramp_at_edge_zero", edge_ramp(0.0f, band, &r) == 0 && r == 0.0f);
+    check("ramp_inside_full", edge_ramp(band, band, &r) == 0 && r == 1.0f);
+    check("ramp_deep_full", edge_ramp(99.0f, band, &r) == 0 && r == 1.0f);
+    edge_ramp(2.5f, band, &r);
+    check("ramp_halfway", fabsf(r - 0.5f) < 1e-6f);
+    check("ramp_bad_band", edge_ramp(1.0f, 0.0f, &r) == -1);
+    /* 5 m world band seen at D=100 m with 0.001 rad/px spans 50 pixels */
+    float ramp_px = band / (100.0f * 0.001f);
+    check("ramp_pixel_width", fabsf(ramp_px - 50.0f) < 1e-4f);
 
     printf("all_ok=%d\n", failures == 0);
     return failures == 0 ? 0 : 1;

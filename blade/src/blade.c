@@ -44,6 +44,26 @@ static float blade_phase(float x, float z, float wind_dir_x, float wind_dir_z, f
     return along / wavelength * 2.0f * M_PI;
 }
 
+/* required lift of the culling volume's top plane (metres).
+   Blade roots are anchored on the ground at y=0; a blade only ever reaches
+   its own height (bending lowers the tip, it never raises it). The top
+   plane must therefore sit at the tallest blade's height, so the lift is
+   simply max blade height over the ground-hugging plane. */
+static int clip_top_lift(float max_blade_height, float* out) {
+    if (max_blade_height <= 0.0f) return -1;
+    *out = max_blade_height;
+    return 0;
+}
+
+/* farthest distance at which a blade of height h still projects to at
+   least min_pixels: h / (D * pixel_angle) >= min_pixels. */
+static int far_visibility(float blade_height, float pixel_angle,
+                          float min_pixels, float* out) {
+    if (blade_height <= 0.0f || pixel_angle <= 0.0f || min_pixels <= 0.0f) return -1;
+    *out = blade_height / (pixel_angle * min_pixels);
+    return 0;
+}
+
 static int failures = 0;
 static void check(const char* name, int ok) {
     printf("%s=%d\n", name, ok ? 1 : 0);
@@ -82,6 +102,18 @@ int main(void) {
     check("phase_zero_at_origin", fabsf(blade_phase(0, 0, 1, 0, 2.0f)) < 1e-5f);
     check("phase_one_wavelength",
           fabsf(blade_phase(2.0f, 0, 1, 0, 2.0f) - 2.0f * M_PI) < 1e-4f);
+
+    /* clip-volume fix: lift = tallest blade height (0.8 m) */
+    float lift = 0.0f;
+    check("lift_ok", clip_top_lift(tall.height, &lift) == 0);
+    check("lift_value", fabsf(lift - 0.8f) < 1e-6f);
+    check("lift_bad_height", clip_top_lift(0.0f, &lift) == -1);
+
+    /* after the lift, the 0.8 m blade stays >= 1 px tall out to 800 m */
+    float D = 0.0f;
+    check("far_ok", far_visibility(tall.height, 0.001f, 1.0f, &D) == 0);
+    check("far_value", fabsf(D - 800.0f) < 1e-3f);
+    check("far_bad_args", far_visibility(0.8f, 0.0f, 1.0f, &D) == -1);
 
     printf("all_ok=%d\n", failures == 0);
     return failures == 0 ? 0 : 1;
