@@ -9,5 +9,10 @@ lod: src/lod.c
 test: lod
 	./lod
 
+crosscheck: lod
+	python3 -I tools/model.py
+
 clean:
 	rm -f lod
+
+.PHONY: all test crosscheck clean
